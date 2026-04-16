@@ -1,0 +1,6 @@
+rich
+prompt_toolkit
+chromadb
+sentence-transformers
+requests
+python-dotenv

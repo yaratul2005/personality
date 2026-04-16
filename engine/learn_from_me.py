@@ -69,6 +69,37 @@ QUESTIONS = {
     ]
 }
 
+def generate_followup(question, answer, category, history, lang):
+    """
+    Calls a local LLM via Ollama to generate the next question.
+    Falls back to next seed question from QUESTIONS bank if Ollama not running.
+    """
+    try:
+        import requests
+        prompt_text = f"""You are interviewing a person to understand their personality deeply.
+Category: {category}
+They were just asked: {question}
+They answered: {answer}
+
+Ask ONE sharp follow-up question that digs deeper into what they just said.
+Keep it conversational, not clinical.
+Respond in this language: {lang}
+Only output the question, nothing else."""
+
+        response = requests.post("http://localhost:11434/api/generate", json={
+            "model": "mistral",   # or llama3.2, phi3, gemma2 — whatever is pulled
+            "prompt": prompt_text,
+            "stream": False
+        }, timeout=15)
+
+        if response.status_code == 200:
+            return response.json()["response"].strip()
+        else:
+            return None   # triggers seed question fallback
+    except Exception:
+        return None       # Ollama not running — use seed question fallback
+
+
 class LearnFromMeSession:
     def __init__(self):
         self.console = Console()
@@ -174,7 +205,12 @@ class LearnFromMeSession:
                 self._store_answer(question, answer, category, self.profile["language_preference"])
                 
                 # Generate follow-up if possible
-                self._generate_followup(question, answer, category, self.profile["language_preference"])
+                followup = generate_followup(question, answer, category, self.answers, self.profile["language_preference"])
+                if followup:
+                    self.console.print(f"[bold green]→ Follow-up:[/bold green] {followup}")
+                    followup_response = self._ask_question(followup)
+                    if followup_response:
+                        self._store_answer(followup, followup_response, category, self.profile["language_preference"], is_followup=True)
 
     def _ask_question(self, question: str) -> Optional[str]:
         """Ask a question and get the user's response"""
@@ -235,27 +271,6 @@ class LearnFromMeSession:
         table.add_row("!quit", "End session and show full summary")
         
         self.console.print(table)
-
-    def _generate_followup(self, question: str, answer: str, category: str, lang: str):
-        """Generate a follow-up question based on the current Q&A"""
-        # In a real implementation, this would call an LLM API
-        # For now, we'll provide a simple fallback
-        followup_suggestions = [
-            f"That's interesting. Can you elaborate more on '{answer[:20]}...'?",
-            f"How does that relate to your overall {category.replace('_', ' ')}?",
-            f"What made you form this opinion about '{answer[:20]}...'?",
-            f"Have you always felt this way about '{answer[:20]}...'?"
-        ]
-        
-        # Show a follow-up question
-        if followup_suggestions:
-            followup = random.choice(followup_suggestions)
-            self.console.print(f"[bold green]→ Follow-up:[/bold green] {followup}")
-            
-            # Get response to follow-up
-            followup_response = self._ask_question(followup)
-            if followup_response:
-                self._store_answer(followup, followup_response, category, lang, is_followup=True)
 
     def _store_answer(self, question: str, answer: str, category: str, lang: str, is_followup: bool = False):
         """Store the Q&A in both JSONL and ChromaDB"""
