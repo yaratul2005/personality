@@ -1,3 +1,8 @@
+import sys
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+
 import os
 import json
 import datetime
@@ -12,13 +17,25 @@ from rich.panel import Panel
 from rich.prompt import Prompt, Confirm
 from rich.text import Text
 from rich.table import Table
-from prompt_toolkit import prompt
-from prompt_toolkit.history import FileHistory
-from prompt_toolkit.completion import WordCompleter
+import requests
 
 
-# Initialize rich console
-console = Console()
+# Initialize rich console for Colab
+console = Console(force_jupyter=False, highlight=False)
+
+# Check Ollama availability
+def check_ollama_running():
+    try:
+        r = requests.get("http://localhost:11434/api/tags", timeout=5)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+OLLAMA_AVAILABLE = check_ollama_running()
+
+if not OLLAMA_AVAILABLE:
+    console.print("[yellow]⚠ Ollama not detected — using seed questions only[/]")
+
 
 # Questions bank
 QUESTIONS = {
@@ -74,8 +91,10 @@ def generate_followup(question, answer, category, history, lang):
     Calls a local LLM via Ollama to generate the next question.
     Falls back to next seed question from QUESTIONS bank if Ollama not running.
     """
+    if not OLLAMA_AVAILABLE:
+        return None
+    
     try:
-        import requests
         prompt_text = f"""You are interviewing a person to understand their personality deeply.
 Category: {category}
 They were just asked: {question}
@@ -100,9 +119,19 @@ Only output the question, nothing else."""
         return None       # Ollama not running — use seed question fallback
 
 
+def get_input(prompt_text="→ "):
+    try:
+        console.print(f"[bold cyan]{prompt_text}[/]", end="")
+        return input().strip()
+    except EOFError:
+        return "!quit"
+    except KeyboardInterrupt:
+        return "!quit"
+
+
 class LearnFromMeSession:
     def __init__(self):
-        self.console = Console()
+        self.console = Console(force_jupyter=False, highlight=False)
         self.session_id = str(uuid.uuid4())
         self.session_start_time = datetime.datetime.now()
         self.questions_asked = []
@@ -219,44 +248,37 @@ class LearnFromMeSession:
         
         # Commands during question
         while True:
-            try:
-                answer = prompt(
-                    '> ',
-                    history=FileHistory(os.path.expanduser('~/.learn_from_me_history')),
-                ).strip()
-                
-                if answer == '!skip':
-                    self.console.print("[yellow]Skipping this question...[/yellow]")
-                    return None
-                elif answer == '!category':
-                    self.console.print("Available categories:")
-                    for cat in QUESTIONS.keys():
-                        self.console.print(f"  - {cat}")
-                    new_cat = Prompt.ask("Jump to which category?")
-                    if new_cat in QUESTIONS:
-                        # We'd need to restructure to handle this properly
-                        self.console.print(f"[yellow]Switching to {new_cat} next.[/yellow]")
-                        # For now, just continue with current question
-                        continue
-                    else:
-                        self.console.print("[red]Invalid category. Continuing with current question.[/red]")
-                elif answer == '!save':
-                    self._save_current_session()
-                    self.console.print("[green]Progress saved![/green]")
-                elif answer == '!summary':
-                    self._show_summary()
-                elif answer == '!quit':
-                    self._end_session()
-                    exit(0)
-                elif answer == '!help':
-                    self._show_help()
-                elif answer:
-                    return answer
+            answer = get_input("→ ")
+            
+            if answer == '!skip':
+                self.console.print("[yellow]Skipping this question...[/yellow]")
+                return None
+            elif answer == '!category':
+                self.console.print("Available categories:")
+                for cat in QUESTIONS.keys():
+                    self.console.print(f"  - {cat}")
+                new_cat = Prompt.ask("Jump to which category?")
+                if new_cat in QUESTIONS:
+                    # We'd need to restructure to handle this properly
+                    self.console.print(f"[yellow]Switching to {new_cat} next.[/yellow]")
+                    # For now, just continue with current question
+                    continue
                 else:
-                    self.console.print("[yellow]Please provide an answer or use a command.[/yellow]")
-                    
-            except KeyboardInterrupt:
-                self.console.print("\n[yellow]Session interrupted. Use !quit to exit properly.[/yellow]")
+                    self.console.print("[red]Invalid category. Continuing with current question.[/red]")
+            elif answer == '!save':
+                self._save_current_session()
+                self.console.print("[green]Progress saved![/green]")
+            elif answer == '!summary':
+                self._show_summary()
+            elif answer == '!quit':
+                self._end_session()
+                exit(0)
+            elif answer == '!help':
+                self._show_help()
+            elif answer:
+                return answer
+            else:
+                self.console.print("[yellow]Please provide an answer or use a command.[/yellow]")
 
     def _show_help(self):
         """Show available commands"""
